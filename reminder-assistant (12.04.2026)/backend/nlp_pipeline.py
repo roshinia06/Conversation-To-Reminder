@@ -76,11 +76,18 @@ def _extract_datetime(sentence: str) -> str | None:
     if parsed and parsed > now:
         return parsed.isoformat()
     # Try a second pass on sub-phrases that look date-like
+    # Match more complex phrases first so we don't accidentally match just "tomorrow" and lose the time
     time_patterns = [
+        # Day + Time (e.g. "tomorrow at 3 p.m.")
+        r'\b(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:at\s+)?(?:by\s+)?\d+(?::\d+)?\s*(?:a\.?m\.?|p\.?m\.?)?(?:\b|\s|$)',
+        # Time + Day (e.g. "at 3 p.m. tomorrow")
+        r'\b(?:at\s+)?(?:by\s+)?\d+(?::\d+)?\s*(?:a\.?m\.?|p\.?m\.?)?\s+(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b',
+        # Just Day
         r'\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b',
-        r'\b(at\s+\d+(?::\d+)?\s*(?:am|pm)?)\b',
-        r'\b(by\s+\w+)\b',
-        r'\b(\d+\s*(?:am|pm))\b',
+        # Just Time with at/by prefix
+        r'\b(?:at|by)\s+\d+(?::\d+)?\s*(?:a\.?m\.?|p\.?m\.?)?(?:\b|\s|$)',
+        # Just Time
+        r'\b\d+(?::\d+)?\s*(?:a\.?m\.?|p\.?m\.?)(?:\b|\s|$)',
     ]
     for pat in time_patterns:
         m = re.search(pat, sentence, re.IGNORECASE)
@@ -91,31 +98,20 @@ def _extract_datetime(sentence: str) -> str | None:
     return None
 
 
-def _candidate_task_name(sent_doc) -> str:
+def _candidate_task_name(verb_token) -> str:
     """
-    Build a concise task name from the root verb + direct object.
-    Falls back to the first 10 words of the sentence.
+    Build a concise task name from the specific verb + its direct object.
     """
-    root = None
-    for token in sent_doc:
-        if token.dep_ == "ROOT":
-            root = token
-            break
-    if not root:
-        return " ".join(t.text for t in sent_doc)[:80]
-
     # Collect root verb + its direct/indirect objects + compound nouns
-    parts = [root.lemma_]
-    for child in root.children:
+    parts = [verb_token.lemma_]
+    for child in verb_token.children:
         if child.dep_ in ("dobj", "attr", "pobj", "xcomp", "prep"):
             subtree = " ".join(t.text for t in child.subtree)
             parts.append(subtree)
             break  # only first object
 
     task = " ".join(parts).strip()
-    # Capitalise first letter
-    return task[0].upper() + task[1:] if task else sent_doc.text[:80]
-
+    return task[0].upper() + task[1:] if task else verb_token.text
 
 def phase1_extract_candidates(transcript: str) -> list[dict[str, Any]]:
     """
@@ -127,41 +123,31 @@ def phase1_extract_candidates(transcript: str) -> list[dict[str, Any]]:
     candidates = []
 
     for sent in doc.sents:
-        # Find ROOT token
-        root_verb = None
-        for token in sent:
-            if token.dep_ == "ROOT" and token.pos_ == "VERB":
-                root_verb = token
-                break
+        # Find all commitment verbs in the sentence
+        commitment_verbs = [
+            token for token in sent
+            if token.pos_ == "VERB" and token.lemma_.lower() in COMMITMENT_VERBS
+        ]
 
-        if root_verb is None:
-            continue
+        # Process each verb independently as its own task candidate
+        for verb_token in commitment_verbs:
+            # We want to use the subtree of the verb to look for times, 
+            # so we only capture the context relevant to this specific action
+            # rather than the whole sentence that might contain multiple times.
+            subtree_tokens = sorted(list(verb_token.subtree), key=lambda x: x.i)
+            clause_text = " ".join(t.text for t in subtree_tokens).strip()
 
-        # Check if root lemma (or any verb lemma) is in the commitment verb set
-        matched_verb = root_verb.lemma_.lower()
-        found = matched_verb in COMMITMENT_VERBS
-
-        if not found:
-            # Scan all verbs in sentence
-            for token in sent:
-                if token.pos_ == "VERB" and token.lemma_.lower() in COMMITMENT_VERBS:
-                    matched_verb = token.lemma_.lower()
-                    found = True
-                    break
-
-        if not found:
-            continue
-
-        sent_text = sent.text.strip()
-        due_dt = _extract_datetime(sent_text)
-        task_name = _candidate_task_name(sent.as_doc())
-
-        candidates.append({
-            "sentence": sent_text,
-            "task_name": task_name,
-            "due_datetime": due_dt,
-            "verb": matched_verb,
-        })
+            due_dt = _extract_datetime(clause_text)
+            task_name = _candidate_task_name(verb_token)
+            
+            # Use clause_text as the 'sentence' to give the zero-shot classifier
+            # a focused sentence without the other tasks confusing it.
+            candidates.append({
+                "sentence": clause_text,
+                "task_name": task_name,
+                "due_datetime": due_dt,
+                "verb": verb_token.lemma_.lower(),
+            })
 
     return candidates
 

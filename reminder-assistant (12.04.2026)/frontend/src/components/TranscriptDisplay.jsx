@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { extractTasks } from '../services/api';
 
 export default function TranscriptDisplay({ transcript, onTasksExtracted }) {
@@ -19,6 +19,16 @@ export default function TranscriptDisplay({ transcript, onTasksExtracted }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    let mounted = true;
+    if (transcript) {
+      handleExtract().then(() => {
+        if (!mounted) return;
+      });
+    }
+    return () => { mounted = false; };
+  }, [transcript]);
 
   // Split transcript into sentences for highlighting
   const sentences = transcript

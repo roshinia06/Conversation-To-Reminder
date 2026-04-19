@@ -2,22 +2,22 @@
 fastapi==0.111.0
 uvicorn[standard]==0.29.0
 python-multipart==0.0.9
-pydantic==2.7.1
+pydantic>=2.10.0
 
 # ── Audio & Speech-to-Text ────────────────────────────────────────────────────
 # PyAudio on Windows: install with pipwin (see README)
 #   pip install pipwin
 #   pipwin install pyaudio
 pyaudio==0.2.14
-openai-whisper==20231117
-numpy==1.26.4
+openai-whisper @ git+https://github.com/openai/whisper.git
+numpy>=1.26.4
 
 # ── NLP ───────────────────────────────────────────────────────────────────────
-spacy==3.7.4
+spacy>=3.7.4
 # After pip install, run: python -m spacy download en_core_web_sm
 dateparser==1.2.0
-transformers==4.41.2
-torch==2.3.0          # CPU build — no CUDA needed
+transformers>=4.46.0
+torch>=2.6.0          # CPU build — no CUDA needed
 
 # ── Scheduling & Notifications ────────────────────────────────────────────────
 APScheduler==3.10.4
